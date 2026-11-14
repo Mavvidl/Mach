@@ -1,5 +1,5 @@
 use crate::history::{self, Observation};
-use crate::process_info;
+use crate::process_info::{self, ProcessEntry};
 use crate::scan::{self, ReferenceEvidence};
 use chrono::Utc;
 use serde::Serialize;
@@ -55,23 +55,61 @@ pub fn build(
         .into());
     }
     let target = path.canonicalize()?;
-    let skipped_scan_roots: Vec<String> = scan_roots
-        .iter()
-        .filter(|root| !root.is_dir())
-        .map(|root| root.display().to_string())
-        .collect();
-    let existing_roots: Vec<PathBuf> = scan_roots
-        .iter()
-        .filter(|root| root.is_dir())
-        .cloned()
-        .collect();
+    let (existing_roots, skipped_scan_roots) = resolve_scan_roots(scan_roots);
+    let processes = process_info::find_related_processes(&target);
+    let references = scan::find_reference_evidence(&existing_roots, &target);
+    let observations = history::recorded_observations(&target, db_path)?;
+    Ok(build_report(
+        target,
+        existing_roots,
+        skipped_scan_roots,
+        &processes,
+        &references,
+        &observations,
+    ))
+}
+
+pub(crate) fn build_with_evidence(
+    path: &Path,
+    scan_roots: &[PathBuf],
+    processes: &[ProcessEntry],
+    references: &[ReferenceEvidence],
+    observations: &[Observation],
+) -> Result<GraphReport, Box<dyn Error>> {
+    if !path.is_file() {
+        return Err(format!(
+            "la cible '{}' n'est pas un fichier accessible",
+            path.display()
+        )
+        .into());
+    }
+    let target = path.canonicalize()?;
+    let (existing_roots, skipped_scan_roots) = resolve_scan_roots(scan_roots);
+    Ok(build_report(
+        target,
+        existing_roots,
+        skipped_scan_roots,
+        processes,
+        references,
+        observations,
+    ))
+}
+
+fn build_report(
+    target: PathBuf,
+    existing_roots: Vec<PathBuf>,
+    skipped_scan_roots: Vec<String>,
+    processes: &[ProcessEntry],
+    references: &[ReferenceEvidence],
+    observations: &[Observation],
+) -> GraphReport {
     let target_id = target.to_string_lossy().into_owned();
     let now = Utc::now().to_rfc3339();
     let mut nodes = BTreeMap::new();
     let mut relations = Vec::new();
     insert_node(&mut nodes, &target_id, "fichier", &target_id);
 
-    for process in process_info::find_related_processes(&target) {
+    for process in processes {
         let process_id = format!("process:{}", process.pid);
         insert_node(
             &mut nodes,
@@ -99,18 +137,24 @@ pub fn build(
         });
     }
 
-    for reference in scan::find_reference_evidence(&existing_roots, &target) {
-        add_reference(&mut nodes, &mut relations, &target_id, reference, &now);
+    for reference in references {
+        add_reference(
+            &mut nodes,
+            &mut relations,
+            &target_id,
+            reference.clone(),
+            &now,
+        );
     }
 
-    for observation in history::recorded_observations(&target, db_path)? {
+    for observation in observations {
         if observation.change == "baseline" {
             continue;
         }
-        add_event(&mut nodes, &mut relations, &target_id, observation);
+        add_event(&mut nodes, &mut relations, &target_id, observation.clone());
     }
 
-    Ok(GraphReport {
+    GraphReport {
         target: target_id,
         scan_roots: existing_roots
             .iter()
@@ -120,7 +164,20 @@ pub fn build(
         nodes: nodes.into_values().collect(),
         relations,
         limitations: LIMITATIONS.to_vec(),
-    })
+    }
+}
+
+fn resolve_scan_roots(scan_roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
+    let mut existing_roots = Vec::new();
+    let mut skipped_scan_roots = Vec::new();
+    for root in scan_roots {
+        if root.is_dir() {
+            existing_roots.push(root.clone());
+        } else {
+            skipped_scan_roots.push(root.display().to_string());
+        }
+    }
+    (existing_roots, skipped_scan_roots)
 }
 
 pub fn analyze(

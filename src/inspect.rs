@@ -86,7 +86,7 @@ pub fn analyze(
     let references = scan::find_reference_evidence(&existing_scan_roots, &path);
     let changes = history::recorded_observations(&path, db_path)?;
     let anomalies = anomaly::create_report(&path, db_path)?;
-    let graph = graph::build(&path, &scan_roots, db_path)?;
+    let graph = graph::build_with_evidence(&path, &scan_roots, &processes, &references, &changes)?;
     let last_accessed = metadata.accessed().ok().map(|time| SourcedValue {
         value: chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339(),
         source: "métadonnée du système de fichiers",
