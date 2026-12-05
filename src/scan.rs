@@ -77,10 +77,10 @@ pub fn find_references(dirs: &[String], target: &Path) -> Vec<String> {
 /// Une mention textuelle est un indice, pas une preuve de dépendance à l'exécution.
 pub fn find_reference_evidence(dirs: &[PathBuf], target: &Path) -> Vec<ReferenceEvidence> {
     let canonical_target = target.canonicalize().ok();
-    let target_path = match target.canonicalize() {
-        Ok(path) => path.to_string_lossy().into_owned(),
-        Err(_) => target.to_string_lossy().into_owned(),
-    };
+    let target_path = canonical_target.as_ref().map_or_else(
+        || target.to_string_lossy().into_owned(),
+        |path| path.to_string_lossy().into_owned(),
+    );
     let file_name = match target
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
@@ -97,14 +97,18 @@ pub fn find_reference_evidence(dirs: &[PathBuf], target: &Path) -> Vec<Reference
             .into_iter()
             .filter_map(Result::ok)
         {
+            if !entry.file_type().is_file() {
+                continue;
+            }
             let is_target = canonical_target.as_ref().is_some_and(|target| {
-                entry
-                    .path()
-                    .canonicalize()
-                    .map(|entry_path| &entry_path == target)
-                    .unwrap_or(false)
+                same_file_name(entry.path(), target)
+                    && entry
+                        .path()
+                        .canonicalize()
+                        .map(|entry_path| &entry_path == target)
+                        .unwrap_or(false)
             });
-            if !entry.file_type().is_file() || is_target {
+            if is_target {
                 continue;
             }
             if entry
@@ -134,4 +138,27 @@ pub fn find_reference_evidence(dirs: &[PathBuf], target: &Path) -> Vec<Reference
         }
     }
     matches
+}
+
+fn same_file_name(left: &Path, right: &Path) -> bool {
+    match (left.file_name(), right.file_name()) {
+        (Some(left), Some(right)) => {
+            #[cfg(windows)]
+            {
+                let left = left.to_string_lossy();
+                let right = right.to_string_lossy();
+                left == right
+                    || if left.is_ascii() && right.is_ascii() {
+                        left.eq_ignore_ascii_case(&right)
+                    } else {
+                        left.to_lowercase() == right.to_lowercase()
+                    }
+            }
+            #[cfg(not(windows))]
+            {
+                left == right
+            }
+        }
+        _ => false,
+    }
 }
