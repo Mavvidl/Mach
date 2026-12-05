@@ -7,6 +7,7 @@ mod impact;
 mod inspect;
 mod output;
 mod process_info;
+mod roots;
 mod scan;
 mod usage;
 
@@ -90,8 +91,8 @@ fn main() -> ExitCode {
     };
 
     let path = Path::new(&file_path);
-    if !path.exists() {
-        eprintln!("Erreur : le fichier '{file_path}' n'existe pas.");
+    if !path.is_file() {
+        eprintln!("Erreur : le chemin '{file_path}' n'est pas un fichier accessible.");
         return ExitCode::FAILURE;
     }
 
@@ -110,6 +111,9 @@ fn main() -> ExitCode {
                 out.extension_description = info.extension_description;
                 out.file_type = Some(info.description);
                 out.mime = info.mime;
+                out.category = Some(info.category);
+                out.type_details = info.details;
+                out.extension_mismatch = info.extension_mismatch;
             }
             Err(e) => eprintln!("Avertissement : analyse du type impossible ({e})"),
         }
@@ -117,7 +121,14 @@ fn main() -> ExitCode {
 
     // --process (nécessaire aussi pour --usage, qui s'en sert pour décrire l'usage)
     let related_processes = if want_process || want_usage {
-        process_info::find_related_processes(path)
+        let report = process_info::find_related_processes_report(path);
+        // Les limites de collecte vont sur stderr : le JSON sur stdout reste propre.
+        if want_process {
+            for note in &report.notes {
+                eprintln!("Note : {note}");
+            }
+        }
+        report.entries
     } else {
         Vec::new()
     };
@@ -172,24 +183,38 @@ fn run_who(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
         )
         .into());
     }
-    let processes = process_info::find_related_processes(path);
+    let report = process_info::find_related_processes_report(path);
+
+    // Limites de collecte sur stderr (ne pollue pas le JSON de stdout).
+    for note in &report.notes {
+        eprintln!("Note : {note}");
+    }
+
     if json {
-        println!("{}", serde_json::to_string_pretty(&processes)?);
-    } else if processes.is_empty() {
+        // Format inchangé : tableau de processus (champs supplémentaires inclus).
+        println!("{}", serde_json::to_string_pretty(&report.entries)?);
+    } else if report.entries.is_empty() {
         println!("Aucun processus associé observé.");
     } else {
-        for process in processes {
+        for process in &report.entries {
             println!(
-                "pid {} {} {} [{}]",
+                "pid {} {} {} {} [{}]",
                 process.pid,
+                process.name,
                 process.user,
                 process.status,
                 if process.confirmed {
-                    "descripteur observé"
+                    "preuve directe"
                 } else {
                     "indice heuristique"
                 }
             );
+            if let Some(exe) = &process.exe {
+                println!("    exe : {exe}");
+            }
+            for relation in &process.relations {
+                println!("    - {}", relation.describe());
+            }
         }
     }
     Ok(())
@@ -207,14 +232,8 @@ fn run_refs(
         )
         .into());
     }
-    let roots = if scan_dirs.is_empty() {
-        vec![std::env::current_dir()?]
-    } else {
-        scan_dirs.to_vec()
-    };
-    let skipped: Vec<_> = roots.iter().filter(|root| !root.is_dir()).collect();
-    let existing: Vec<_> = roots.iter().filter(|root| root.is_dir()).cloned().collect();
-    let references = scan::find_reference_evidence(&existing, path);
+    let scan_roots = roots::ScanRoots::resolve(&roots::current_dir_if_empty(scan_dirs)?);
+    let references = scan::find_reference_evidence(&scan_roots.existing, path);
     #[derive(serde::Serialize)]
     struct ReferencesReport {
         target: String,
@@ -225,14 +244,8 @@ fn run_refs(
     }
     let report = ReferencesReport {
         target: path.canonicalize()?.display().to_string(),
-        scan_roots: existing
-            .iter()
-            .map(|root| root.display().to_string())
-            .collect(),
-        skipped_scan_roots: skipped
-            .iter()
-            .map(|root| root.display().to_string())
-            .collect(),
+        scan_roots: scan_roots.existing_display(),
+        skipped_scan_roots: scan_roots.skipped.clone(),
         references,
         limitation: "Une mention textuelle ne prouve pas l'utilisation effective du fichier.",
     };

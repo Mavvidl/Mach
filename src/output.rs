@@ -17,6 +17,18 @@ pub struct MachOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mime: Option<String>,
 
+    /// executable, library, archive, image, text, script, config, key, ...
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+
+    /// Détails du type : architecture, encodage, fins de ligne, entropie...
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub type_details: Vec<String>,
+
+    /// Présent seulement si l'extension ne correspond pas au contenu réel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension_mismatch: Option<String>,
+
     #[serde(skip_serializing_if = "Option::is_none")]
     pub processes: Option<Vec<ProcessEntry>>,
 
@@ -57,8 +69,17 @@ impl MachOutput {
         if let Some(t) = &self.file_type {
             println!("Type         : {t}");
         }
+        if let Some(c) = &self.category {
+            println!("Catégorie    : {c}");
+        }
         if let Some(m) = &self.mime {
             println!("MIME         : {m}");
+        }
+        for d in &self.type_details {
+            println!("  · {d}");
+        }
+        if let Some(w) = &self.extension_mismatch {
+            println!("Attention    : {w}");
         }
 
         if let Some(procs) = &self.processes {
@@ -67,11 +88,21 @@ impl MachOutput {
                 println!("  (aucun processus trouvé)");
             }
             for p in procs {
-                let marker = if p.confirmed { "confirmé" } else { "indice" };
+                let marker = if p.confirmed {
+                    "preuve directe"
+                } else {
+                    "indice"
+                };
                 println!(
-                    "  - pid {:<8} user {:<12} status {:<10} dernier accès {}  [{}]",
-                    p.pid, p.user, p.status, p.last_used, marker
+                    "  - pid {:<8} {:<16} user {:<12} status {:<10} démarré {}  [{}]",
+                    p.pid, p.name, p.user, p.status, p.last_used, marker
                 );
+                if let Some(exe) = &p.exe {
+                    println!("      exe : {exe}");
+                }
+                for r in &p.relations {
+                    println!("      · {}", r.describe());
+                }
             }
         }
 
