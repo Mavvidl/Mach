@@ -6,11 +6,7 @@ description = "Outil CLI type `file` augmenté : type, processus liés, usage et
 license = "MIT"
 
 [[bin]]
-name = "mach-windows"
-path = "src/main.rs"
-
-[[bin]]
-name = "mach-linux"
+name = "mach"
 path = "src/main.rs"
 
 [dependencies]
