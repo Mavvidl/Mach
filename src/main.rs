@@ -110,6 +110,9 @@ fn main() -> ExitCode {
                 out.extension_description = info.extension_description;
                 out.file_type = Some(info.description);
                 out.mime = info.mime;
+                out.category = Some(info.category);
+                out.type_details = info.details;
+                out.extension_mismatch = info.extension_mismatch;
             }
             Err(e) => eprintln!("Avertissement : analyse du type impossible ({e})"),
         }
@@ -117,7 +120,14 @@ fn main() -> ExitCode {
 
     // --process (nécessaire aussi pour --usage, qui s'en sert pour décrire l'usage)
     let related_processes = if want_process || want_usage {
-        process_info::find_related_processes(path)
+        let report = process_info::find_related_processes_report(path);
+        // Les limites de collecte vont sur stderr : le JSON sur stdout reste propre.
+        if want_process {
+            for note in &report.notes {
+                eprintln!("Note : {note}");
+            }
+        }
+        report.entries
     } else {
         Vec::new()
     };
@@ -172,24 +182,42 @@ fn run_who(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
         )
         .into());
     }
-    let processes = process_info::find_related_processes(path);
+    let report = process_info::find_related_processes_report(path);
+
+    // Limites de collecte sur stderr (ne pollue pas le JSON de stdout).
+    for note in &report.notes {
+        eprintln!("Note : {note}");
+    }
+
     if json {
-        println!("{}", serde_json::to_string_pretty(&processes)?);
-    } else if processes.is_empty() {
+        // Format inchangé : tableau de processus (champs supplémentaires inclus).
+        println!("{}", serde_json::to_string_pretty(&report.entries)?);
+    } else if report.entries.is_empty() {
         println!("Aucun processus associé observé.");
     } else {
-        for process in processes {
+        for process in &report.entries {
             println!(
-                "pid {} {} {} [{}]",
+                "pid {} {} {} {} [{}]",
                 process.pid,
+                process.name,
                 process.user,
                 process.status,
                 if process.confirmed {
-                    "descripteur observé"
+                    "preuve directe"
                 } else {
                     "indice heuristique"
                 }
             );
+            if let Some(exe) = &process.exe {
+                println!("    exe : {exe}");
+            }
+            for relation in &process.relations {
+                let kind = if relation.direct { "direct" } else { "indice" };
+                match &relation.detail {
+                    Some(d) => println!("    - {} ({kind}) : {d}", relation.kind),
+                    None => println!("    - {} ({kind})", relation.kind),
+                }
+            }
         }
     }
     Ok(())
