@@ -46,31 +46,26 @@ cargo build --release
 .\target\release\mach.exe --help
 ```
 
-Pour l’utiliser depuis n’importe quel dossier, ajoute le dossier de sortie au `PATH` :
-
-```powershell
-$env:Path += ";C:\chemin\vers\mach\target\release"
-mach.exe --help
-```
-
-Ou copie le binaire dans un dossier déjà connu :
+Vous pouvez également ajouter le dossier de sortie au `PATH` :
 
 ```powershell
 Copy-Item "C:\chemin\vers\mach\target\release\mach.exe" "C:\Windows\System32\mach.exe"
 mach --help
 ```
+```bash
+sudo cp target/release/mach /usr/local/bin/mach
+```
+
 
 ### Depuis une release
 
-La release stable [v1.1.0](https://github.com/Mavvidl/Mach/releases/tag/v1.1.0)
+La release stable [v1.2.0](https://github.com/Mavvidl/Mach/releases/tag/v1.2.0)
 fournit ces binaires :
 
-- [Linux x86_64](https://github.com/Mavvidl/Mach/releases/download/v1.1.0/mach-linux-x86_64)
-- [Windows x86_64](https://github.com/Mavvidl/Mach/releases/download/v1.1.0/mach-windows-x86_64.exe)
+- [Linux x86_64](https://github.com/Mavvidl/Mach/releases/download/v1.2.0/mach)
+- [Windows x86_64](https://github.com/Mavvidl/Mach/releases/download/v1.2.0/mach.exe)
 
-Les releases futures sont publiées par la CI à chaque tag `vX.Y.Z`, après les
-tests et un smoke test du binaire sur Linux et Windows. Les différences de
-collecte entre plateformes sont décrites dans « Limitations connues ».
+Les releases futures sont publiées automatiquement par la CI à chaque tag vX.Y.Z, après validation des tests avancés et des smoke tests sur chaque environnement cible. 
 
 ## Utilisation
 
