@@ -90,8 +90,8 @@ fn main() -> ExitCode {
     };
 
     let path = Path::new(&file_path);
-    if !path.exists() {
-        eprintln!("Erreur : le fichier '{file_path}' n'existe pas.");
+    if !path.is_file() {
+        eprintln!("Erreur : le chemin '{file_path}' n'est pas un fichier accessible.");
         return ExitCode::FAILURE;
     }
 

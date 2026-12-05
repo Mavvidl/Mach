@@ -46,6 +46,20 @@ fn missing_file_returns_an_error() {
 }
 
 #[test]
+fn directory_is_rejected_as_a_file_target() {
+    let directory = unique_temp_file().with_extension("dir");
+    fs::create_dir_all(&directory).expect("impossible de créer le répertoire temporaire");
+
+    let path = directory.to_string_lossy();
+    let output = run_mach(&["--type", path.as_ref()]);
+    fs::remove_dir(&directory).expect("impossible de supprimer le répertoire temporaire");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("n'est pas un fichier accessible"));
+}
+
+#[test]
 fn existing_file_returns_type_as_json() {
     let file = unique_temp_file();
     fs::write(&file, "integration test content")
