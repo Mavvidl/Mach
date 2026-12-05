@@ -16,6 +16,82 @@ pub struct Relation {
     pub direct: bool,
 }
 
+/// Interprétation d'une relation : un seul endroit définit confiance, nature,
+/// libellés et limites, réutilisés par `who`, `inspect`, `graph` et `impact`.
+impl Relation {
+    pub fn confidence(&self) -> &'static str {
+        if self.direct {
+            "élevé"
+        } else if self.kind == "command_line" {
+            "modéré"
+        } else {
+            "faible"
+        }
+    }
+
+    pub fn nature(&self) -> &'static str {
+        if self.direct {
+            "directe"
+        } else {
+            "déduite"
+        }
+    }
+
+    /// Verbe de la relation « fichier -> processus » pour le graphe.
+    pub fn graph_label(&self) -> &'static str {
+        match self.kind {
+            "open_fd" => "ouvert par",
+            "mapped" => "mappé en mémoire par",
+            "executable" => "exécuté comme",
+            "working_dir" => "dossier courant de",
+            "restart_manager" => "verrouillé par",
+            "command_line" => "passé en argument à",
+            _ => "nom présent dans la commande de",
+        }
+    }
+
+    pub fn source_label(&self) -> &'static str {
+        match self.kind {
+            "open_fd" => "descripteur observé dans /proc",
+            "mapped" => "mappage mémoire observé dans /proc",
+            "executable" => "exécutable du processus",
+            "working_dir" => "dossier courant du processus",
+            "restart_manager" => "Windows Restart Manager",
+            "command_line" => "argument de la ligne de commande",
+            _ => "nom présent dans la ligne de commande",
+        }
+    }
+
+    pub fn limitation(&self) -> &'static str {
+        match self.kind {
+            "command_line" => {
+                "Le chemin figure dans les arguments; le processus n'a pas forcément le fichier ouvert."
+            }
+            "command_line_name" => {
+                "Correspondance de nom uniquement; aucune ouverture du fichier n'est prouvée."
+            }
+            _ => "Observé au moment du contrôle; ce n'est pas une dépendance permanente.",
+        }
+    }
+
+    /// Source + détail, pour les rapports.
+    pub fn describe_source(&self) -> String {
+        match &self.detail {
+            Some(d) => format!("{} — {d}", self.source_label()),
+            None => self.source_label().to_string(),
+        }
+    }
+
+    /// Ligne courte pour l'affichage texte : `open_fd (direct) : fd 3 (lecture)`.
+    pub fn describe(&self) -> String {
+        let level = if self.direct { "direct" } else { "indice" };
+        match &self.detail {
+            Some(d) => format!("{} ({level}) : {d}", self.kind),
+            None => format!("{} ({level})", self.kind),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ProcessEntry {
     pub pid: u32,
@@ -542,4 +618,3 @@ fn build_entry(pid_num: u32, system: &System, users: &Users, relations: Vec<Rela
         relations,
     }
 }
-

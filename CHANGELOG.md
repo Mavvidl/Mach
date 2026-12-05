@@ -44,6 +44,19 @@ et ce projet suit [Semantic Versioning](https://semver.org/lang/fr/).
     liens symboliques cassés, fichiers vides) sans les ouvrir.
 - Dépendance `windows-sys` (Windows uniquement, fonctionnalités `Win32_Foundation`
   et `Win32_System_RestartManager`).
+- Sortie texte et JSON : catégorie du fichier, détails du type (`type_details`)
+  et avertissement `extension_mismatch`, pour la commande historique comme
+  pour `inspect`.
+- `inspect` : notes sur les limites de collecte des processus
+  (`process_collection_notes`) et détail des relations de chaque processus.
+- `graph` : une relation par lien observé (descripteur ouvert, fichier mappé,
+  exécutable, dossier courant, verrou Windows, argument de commande), chacune
+  avec sa confiance, sa nature (directe ou déduite) et sa limite.
+- `impact` : un constat par lien processus, avec la même échelle de confiance.
+- Module `roots.rs` : résolution unique des racines de scan (existantes,
+  ignorées, répertoire courant par défaut, répertoires système de `impact`).
+- `ARCHITECTURE.md` : découpage en couches et conventions pour ajouter des
+  commandes ou des collecteurs.
 
 ### Modifié
 
@@ -54,6 +67,19 @@ et ce projet suit [Semantic Versioning](https://semver.org/lang/fr/).
   sur le nom et la ligne de commande pour les fichiers (hors dossiers).
 - Une extension numérique (par exemple `.so.6`) n'est plus signalée comme
   incohérente avec le contenu.
+- JSON de `inspect` : `file_type` expose maintenant tous les champs de
+  `TypeInfo` (`extension_description`, `category`, `details`,
+  `extension_mismatch`) en plus de ceux existants. Les champs ajoutés sont
+  omis quand ils sont vides.
+- JSON des processus : champs `name`, `exe`, `cmdline` et `relations` ajoutés
+  (`inspect`, `who`, `-p`). Les champs existants sont conservés.
+- Sortie texte : la colonne « dernier accès » des processus devient « démarré »,
+  car elle affiche la date de démarrage du processus.
+- Les libellés de confiance, de nature et de limite d'une relation processus
+  sont centralisés (`Relation::confidence`, `nature`, `limitation`) au lieu
+  d'être dupliqués dans `graph` et `impact`.
+- La sérialisation du type de fichier utilise directement `TypeInfo` (suppression
+  du résumé dupliqué dans `inspect`).
 
 ### Corrigé
 
@@ -92,3 +118,4 @@ et ce projet suit [Semantic Versioning](https://semver.org/lang/fr/).
   (`-s/--scan`, `-c/--call`).
 - Sortie JSON (`-j/--json`).
 - CI GitHub Actions (build + tests Linux/Windows, fmt, clippy).
+- Workflow de release automatique avec binaires attachés.

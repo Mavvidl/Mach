@@ -101,11 +101,7 @@ impl MachOutput {
                     println!("      exe : {exe}");
                 }
                 for r in &p.relations {
-                    let kind = if r.direct { "direct" } else { "indice" };
-                    match &r.detail {
-                        Some(d) => println!("      · {} ({kind}) : {d}", r.kind),
-                        None => println!("      · {} ({kind})", r.kind),
-                    }
+                    println!("      · {}", r.describe());
                 }
             }
         }
@@ -137,4 +133,3 @@ impl MachOutput {
         }
     }
 }
-

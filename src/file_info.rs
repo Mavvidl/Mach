@@ -1,3 +1,4 @@
+use serde::Serialize;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -6,18 +7,23 @@ use std::path::Path;
 const SAMPLE_SIZE: u64 = 64 * 1024;
 
 /// Résultat de l'analyse de type d'un fichier
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TypeInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub extension: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub extension_description: Option<String>,
     pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub mime: Option<String>,
     /// directory, symlink, special, empty, executable, library, archive, image,
     /// audio, video, document, font, text, script, config, key, database, binary
     pub category: String,
     /// Détails complémentaires (architecture, encodage, fins de ligne, entropie...)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub details: Vec<String>,
     /// Renseigné si l'extension ne correspond pas au contenu réel.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub extension_mismatch: Option<String>,
 }
 
@@ -1002,4 +1008,3 @@ mod tests {
         assert!(compute_mismatch(Some("so"), &d).is_none());
     }
 }
-

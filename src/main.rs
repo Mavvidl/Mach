@@ -7,6 +7,7 @@ mod impact;
 mod inspect;
 mod output;
 mod process_info;
+mod roots;
 mod scan;
 mod usage;
 
@@ -212,11 +213,7 @@ fn run_who(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
                 println!("    exe : {exe}");
             }
             for relation in &process.relations {
-                let kind = if relation.direct { "direct" } else { "indice" };
-                match &relation.detail {
-                    Some(d) => println!("    - {} ({kind}) : {d}", relation.kind),
-                    None => println!("    - {} ({kind})", relation.kind),
-                }
+                println!("    - {}", relation.describe());
             }
         }
     }
@@ -235,14 +232,8 @@ fn run_refs(
         )
         .into());
     }
-    let roots = if scan_dirs.is_empty() {
-        vec![std::env::current_dir()?]
-    } else {
-        scan_dirs.to_vec()
-    };
-    let skipped: Vec<_> = roots.iter().filter(|root| !root.is_dir()).collect();
-    let existing: Vec<_> = roots.iter().filter(|root| root.is_dir()).cloned().collect();
-    let references = scan::find_reference_evidence(&existing, path);
+    let scan_roots = roots::ScanRoots::resolve(&roots::current_dir_if_empty(scan_dirs)?);
+    let references = scan::find_reference_evidence(&scan_roots.existing, path);
     #[derive(serde::Serialize)]
     struct ReferencesReport {
         target: String,
@@ -253,14 +244,8 @@ fn run_refs(
     }
     let report = ReferencesReport {
         target: path.canonicalize()?.display().to_string(),
-        scan_roots: existing
-            .iter()
-            .map(|root| root.display().to_string())
-            .collect(),
-        skipped_scan_roots: skipped
-            .iter()
-            .map(|root| root.display().to_string())
-            .collect(),
+        scan_roots: scan_roots.existing_display(),
+        skipped_scan_roots: scan_roots.skipped.clone(),
         references,
         limitation: "Une mention textuelle ne prouve pas l'utilisation effective du fichier.",
     };

@@ -1,4 +1,5 @@
 use crate::process_info;
+use crate::roots::{self, ScanRoots};
 use crate::scan::{self, ReferenceEvidence};
 use serde::Serialize;
 use std::error::Error;
@@ -42,47 +43,31 @@ pub fn analyze(path: &Path, scan_roots: &[PathBuf], json: bool) -> Result<(), Bo
         .into());
     }
     let target = path.canonicalize()?;
-    let roots = if scan_roots.is_empty() {
-        default_scan_roots()
+    let requested = if scan_roots.is_empty() {
+        roots::system_defaults()
     } else {
         scan_roots.to_vec()
     };
-    let skipped_scan_roots: Vec<String> = roots
-        .iter()
-        .filter(|root| !root.is_dir())
-        .map(|root| root.display().to_string())
-        .collect();
-    let existing_roots: Vec<PathBuf> = roots.iter().filter(|root| root.is_dir()).cloned().collect();
+    let resolved = ScanRoots::resolve(&requested);
     let mut findings = Vec::new();
 
     for process in process_info::find_related_processes(&target) {
-        let (confidence, evidence, interpretation) = if process.confirmed {
-            (
-                "élevé",
-                format!("descripteur de fichier observé pour PID {}", process.pid),
-                "Le processus avait le fichier ouvert au moment du contrôle.".to_string(),
-            )
-        } else {
-            (
-                "faible",
-                format!(
-                    "nom ou ligne de commande correspondant au nom du fichier (PID {})",
-                    process.pid
-                ),
-                "Correspondance heuristique uniquement; aucune ouverture du fichier n'est prouvée."
-                    .to_string(),
-            )
-        };
-        findings.push(Finding {
-            kind: "processus actif".to_string(),
-            subject: format!("{} (pid {})", process.user, process.pid),
-            evidence,
-            confidence,
-            interpretation,
-        });
+        for relation in &process.relations {
+            findings.push(Finding {
+                kind: if relation.direct {
+                    "processus actif".to_string()
+                } else {
+                    "indice de processus".to_string()
+                },
+                subject: format!("{} (pid {}, {})", process.name, process.pid, process.user),
+                evidence: relation.describe_source(),
+                confidence: relation.confidence(),
+                interpretation: relation.limitation().to_string(),
+            });
+        }
     }
 
-    let references = scan::find_reference_evidence(&existing_roots, &target);
+    let references = scan::find_reference_evidence(&resolved.existing, &target);
     for reference in references {
         findings.push(reference_finding(reference));
     }
@@ -98,11 +83,8 @@ pub fn analyze(path: &Path, scan_roots: &[PathBuf], json: bool) -> Result<(), Bo
     }];
     let report = ImpactReport {
         target: target.display().to_string(),
-        scan_roots: existing_roots
-            .iter()
-            .map(|root| root.display().to_string())
-            .collect(),
-        skipped_scan_roots,
+        scan_roots: resolved.existing_display(),
+        skipped_scan_roots: resolved.skipped.clone(),
         caveat: CAVEAT,
         findings,
         possible_consequences: consequences,
@@ -196,31 +178,6 @@ fn reference_finding(reference: ReferenceEvidence) -> Finding {
         evidence: format!("ligne {} : {}", reference.line, reference.excerpt),
         confidence,
         interpretation: interpretation.to_string(),
-    }
-}
-
-fn default_scan_roots() -> Vec<PathBuf> {
-    #[cfg(target_os = "linux")]
-    {
-        [
-            "/etc",
-            "/usr/lib/systemd/system",
-            "/lib/systemd/system",
-            "/usr/local/etc",
-        ]
-        .into_iter()
-        .map(PathBuf::from)
-        .collect()
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("ProgramData")
-            .map(|path| vec![PathBuf::from(path)])
-            .unwrap_or_default()
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    {
-        Vec::new()
     }
 }
 

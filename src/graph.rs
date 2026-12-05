@@ -1,5 +1,6 @@
 use crate::history::{self, Observation};
 use crate::process_info::{self, ProcessEntry};
+use crate::roots::ScanRoots;
 use crate::scan::{self, ReferenceEvidence};
 use chrono::Utc;
 use serde::Serialize;
@@ -47,58 +48,55 @@ pub fn build(
     scan_roots: &[PathBuf],
     db_path: Option<&Path>,
 ) -> Result<GraphReport, Box<dyn Error>> {
-    if !path.is_file() {
-        return Err(format!(
-            "la cible '{}' n'est pas un fichier accessible",
-            path.display()
-        )
-        .into());
-    }
+    ensure_file(path)?;
     let target = path.canonicalize()?;
-    let (existing_roots, skipped_scan_roots) = resolve_scan_roots(scan_roots);
+    let roots = ScanRoots::resolve(scan_roots);
     let processes = process_info::find_related_processes(&target);
-    let references = scan::find_reference_evidence(&existing_roots, &target);
+    let references = scan::find_reference_evidence(&roots.existing, &target);
     let observations = history::recorded_observations(&target, db_path)?;
     Ok(build_report(
         target,
-        existing_roots,
-        skipped_scan_roots,
+        &roots,
         &processes,
         &references,
         &observations,
     ))
 }
 
+/// Variante qui réutilise des collectes déjà faites (utilisée par `inspect`).
 pub(crate) fn build_with_evidence(
     path: &Path,
-    scan_roots: &[PathBuf],
+    roots: &ScanRoots,
     processes: &[ProcessEntry],
     references: &[ReferenceEvidence],
     observations: &[Observation],
 ) -> Result<GraphReport, Box<dyn Error>> {
-    if !path.is_file() {
-        return Err(format!(
-            "la cible '{}' n'est pas un fichier accessible",
-            path.display()
-        )
-        .into());
-    }
+    ensure_file(path)?;
     let target = path.canonicalize()?;
-    let (existing_roots, skipped_scan_roots) = resolve_scan_roots(scan_roots);
     Ok(build_report(
         target,
-        existing_roots,
-        skipped_scan_roots,
+        roots,
         processes,
         references,
         observations,
     ))
 }
 
+fn ensure_file(path: &Path) -> Result<(), Box<dyn Error>> {
+    if path.is_file() {
+        Ok(())
+    } else {
+        Err(format!(
+            "la cible '{}' n'est pas un fichier accessible",
+            path.display()
+        )
+        .into())
+    }
+}
+
 fn build_report(
     target: PathBuf,
-    existing_roots: Vec<PathBuf>,
-    skipped_scan_roots: Vec<String>,
+    roots: &ScanRoots,
     processes: &[ProcessEntry],
     references: &[ReferenceEvidence],
     observations: &[Observation],
@@ -110,31 +108,7 @@ fn build_report(
     insert_node(&mut nodes, &target_id, "fichier", &target_id);
 
     for process in processes {
-        let process_id = format!("process:{}", process.pid);
-        insert_node(
-            &mut nodes,
-            &process_id,
-            "processus",
-            &format!("{} (pid {})", process.user, process.pid),
-        );
-        relations.push(Relation {
-            from: target_id.clone(),
-            to: process_id,
-            kind: "ouvert par".to_string(),
-            source: if process.confirmed {
-                "descripteur observé dans /proc".to_string()
-            } else {
-                "correspondance heuristique du nom ou de la commande".to_string()
-            },
-            observed_at: now.clone(),
-            confidence: if process.confirmed { "élevé" } else { "faible" },
-            nature: if process.confirmed { "directe" } else { "déduite" },
-            limitation: if process.confirmed {
-                "Le descripteur prouve une ouverture au moment du contrôle, pas une dépendance permanente.".to_string()
-            } else {
-                "La correspondance n'établit pas que le processus a ouvert le fichier.".to_string()
-            },
-        });
+        add_process(&mut nodes, &mut relations, &target_id, process, &now);
     }
 
     for reference in references {
@@ -156,28 +130,12 @@ fn build_report(
 
     GraphReport {
         target: target_id,
-        scan_roots: existing_roots
-            .iter()
-            .map(|root| root.display().to_string())
-            .collect(),
-        skipped_scan_roots,
+        scan_roots: roots.existing_display(),
+        skipped_scan_roots: roots.skipped.clone(),
         nodes: nodes.into_values().collect(),
         relations,
         limitations: LIMITATIONS.to_vec(),
     }
-}
-
-fn resolve_scan_roots(scan_roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
-    let mut existing_roots = Vec::new();
-    let mut skipped_scan_roots = Vec::new();
-    for root in scan_roots {
-        if root.is_dir() {
-            existing_roots.push(root.clone());
-        } else {
-            skipped_scan_roots.push(root.display().to_string());
-        }
-    }
-    (existing_roots, skipped_scan_roots)
 }
 
 pub fn analyze(
@@ -223,6 +181,35 @@ fn insert_node(nodes: &mut BTreeMap<String, Node>, id: &str, kind: &str, label: 
         kind: kind.to_string(),
         label: label.to_string(),
     });
+}
+
+/// Un nœud par processus, une relation par lien observé (fd, mmap, exe, args...).
+fn add_process(
+    nodes: &mut BTreeMap<String, Node>,
+    relations: &mut Vec<Relation>,
+    target_id: &str,
+    process: &ProcessEntry,
+    observed_at: &str,
+) {
+    let process_id = format!("process:{}", process.pid);
+    insert_node(
+        nodes,
+        &process_id,
+        "processus",
+        &format!("{} (pid {}, {})", process.name, process.pid, process.user),
+    );
+    for relation in &process.relations {
+        relations.push(Relation {
+            from: target_id.to_string(),
+            to: process_id.clone(),
+            kind: relation.graph_label().to_string(),
+            source: relation.describe_source(),
+            observed_at: observed_at.to_string(),
+            confidence: relation.confidence(),
+            nature: relation.nature(),
+            limitation: relation.limitation().to_string(),
+        });
+    }
 }
 
 fn add_reference(
@@ -294,10 +281,13 @@ fn add_event(
 
 #[cfg(test)]
 mod tests {
-    use super::{add_event, add_reference, GraphReport};
+    use super::{add_event, add_reference, build_report, GraphReport};
     use crate::history::Observation;
+    use crate::process_info::{ProcessEntry, Relation as ProcessRelation};
+    use crate::roots::ScanRoots;
     use crate::scan::ReferenceEvidence;
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
 
     #[test]
     fn labels_service_links_as_inferred_with_a_limit() {
@@ -357,5 +347,41 @@ mod tests {
         assert!(relations[0]
             .limitation
             .contains("heure et la cause exactes"));
+    }
+
+    fn process_with(kind: &'static str, direct: bool) -> ProcessEntry {
+        ProcessEntry {
+            pid: 42,
+            name: "demo".to_string(),
+            user: "root".to_string(),
+            status: "Sleeping".to_string(),
+            last_used: "inconnu".to_string(),
+            confirmed: direct,
+            exe: None,
+            cmdline: None,
+            relations: vec![ProcessRelation {
+                kind,
+                detail: Some("fd 3 (lecture)".to_string()),
+                direct,
+            }],
+        }
+    }
+
+    #[test]
+    fn process_relations_keep_their_evidence_level() {
+        let direct = process_with("open_fd", true);
+        let weak = process_with("command_line_name", false);
+        let report = build_report(
+            PathBuf::from("/tmp/a"),
+            &ScanRoots::default(),
+            &[direct, weak],
+            &[],
+            &[],
+        );
+        assert_eq!(report.relations[0].nature, "directe");
+        assert_eq!(report.relations[0].confidence, "élevé");
+        assert_eq!(report.relations[1].nature, "déduite");
+        assert_eq!(report.relations[1].confidence, "faible");
+        assert!(report.relations[1].limitation.contains("aucune ouverture"));
     }
 }
